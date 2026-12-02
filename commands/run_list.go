@@ -3,7 +3,6 @@ package commands
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/dokku/docker-orchestrate/internal"
@@ -35,11 +34,16 @@ func (c *RunListCommand) Help() string {
 	return command.CommandHelp(c)
 }
 
-func (c *RunListCommand) Examples() map[string]string {
-	appName := os.Getenv("CLI_APP_NAME")
-	return map[string]string{
-		"List one-shot services":            fmt.Sprintf("%s %s", appName, c.Name()),
-		"List with a specific compose file": fmt.Sprintf("%s %s -f docker-compose.prod.yaml", appName, c.Name()),
+func (c *RunListCommand) Examples() []command.Example {
+	return []command.Example{
+		{
+			Description: "List one-shot services",
+			Command:     fmt.Sprintf("%s %s", c.AppName(), c.Name()),
+		},
+		{
+			Description: "List with a specific compose file",
+			Command:     fmt.Sprintf("%s %s -f docker-compose.prod.yaml", c.AppName(), c.Name()),
+		},
 	}
 }
 
@@ -49,10 +53,6 @@ func (c *RunListCommand) Arguments() []command.Argument {
 
 func (c *RunListCommand) AutocompleteArgs() complete.Predictor {
 	return complete.PredictNothing
-}
-
-func (c *RunListCommand) ParsedArguments(args []string) (map[string]command.Argument, error) {
-	return command.ParseArguments(args, c.Arguments())
 }
 
 func (c *RunListCommand) FlagSet() *flag.FlagSet {
@@ -79,19 +79,16 @@ func (c *RunListCommand) AutocompleteFlags() complete.Flags {
 }
 
 func (c *RunListCommand) Run(args []string) int {
-	flags := c.FlagSet()
-	flags.Usage = func() { c.Ui.Output(c.Help()) }
-	if err := flags.Parse(args); err != nil {
-		c.Ui.Error(err.Error())
-		c.Ui.Error(command.CommandErrorText(c))
-		return 1
-	}
+	return command.Execute(c, args, func(arguments map[string]command.Argument) error {
+		return c.run(arguments)
+	})
+}
 
+func (c *RunListCommand) run(_ map[string]command.Argument) error {
 	if len(c.files) == 0 {
 		detectedFile, detectErr := internal.ComposeFile()
 		if detectErr != nil {
-			c.Ui.Error(detectErr.Error())
-			return 1
+			return detectErr
 		}
 		c.files = []string{detectedFile}
 	}
@@ -107,14 +104,13 @@ func (c *RunListCommand) Run(args []string) int {
 	ctx := context.Background()
 	project, err := internal.ComposeProject(ctx, c.projectName, c.files, c.profiles, c.envFiles)
 	if err != nil {
-		c.Ui.Error(err.Error())
-		return 1
+		return err
 	}
 
 	services := internal.ListOneShotServices(project)
 	if len(services) == 0 {
 		c.Ui.Output("No one-shot services found")
-		return 0
+		return nil
 	}
 
 	for _, svc := range services {
@@ -125,5 +121,5 @@ func (c *RunListCommand) Run(args []string) int {
 		}
 	}
 
-	return 0
+	return nil
 }

@@ -322,6 +322,28 @@ docker orchestrate cron uninstall --init runit -p myproject
 docker orchestrate cron uninstall --init systemd --dry-run -p myproject
 ```
 
+## Global flags
+
+Every command accepts these flags, before or after the command name.
+
+| Flag | Type | Default | Description |
+| ------ | ------ | --------- | ------------- |
+| `-d, --debug` | bool | `false` | Print debugging output. `DEBUG` or `DOCKER_ORCHESTRATE_DEBUG` may also be set. |
+| `--no-color` | bool | `false` | Disable colored output. `NO_COLOR` or `DOCKER_ORCHESTRATE_NO_COLOR` may also be set. Output that is not a terminal is never colored unless `FORCE_COLOR` is set. |
+| `--no-input` | bool | `false` | Never prompt for input; fail instead when input is required. |
+| `--no-pager` | bool | `false` | Do not page long output. |
+| `-q, --quiet` | bool | `false` | Only print essential output. Progress headers and informational messages are hidden; warnings, errors and dry-run reports are still printed. |
+
+## Exit codes
+
+| Code | Meaning |
+| ------ | --------- |
+| `0` | The command succeeded. |
+| `1` | The command failed. |
+| `2` | The command was called with invalid flags or arguments. |
+| `127` | The command does not exist. |
+| `130` | The command was interrupted. |
+
 ## See Also
 
 - [Cron Scheduling](cron-scheduling.md) -- full cron scheduling documentation

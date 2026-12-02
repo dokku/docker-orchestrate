@@ -2,6 +2,7 @@ package commands
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -38,14 +39,28 @@ func (c *CronInstallCommand) Help() string {
 	return command.CommandHelp(c)
 }
 
-func (c *CronInstallCommand) Examples() map[string]string {
-	appName := os.Getenv("CLI_APP_NAME")
-	return map[string]string{
-		"Install systemd service":                        fmt.Sprintf("%s %s --init systemd -f docker-compose.yml -p myproject", appName, c.Name()),
-		"Install split systemd services":                 fmt.Sprintf("%s %s --init systemd --split -f docker-compose.yml -p myproject", appName, c.Name()),
-		"Install runit service":                          fmt.Sprintf("%s %s --init runit -f docker-compose.yml -p myproject", appName, c.Name()),
-		"Dry run to preview generated config":            fmt.Sprintf("%s %s --init systemd --dry-run -f docker-compose.yml -p myproject", appName, c.Name()),
-		"Install systemd service for a config directory": fmt.Sprintf("%s %s --init systemd --config-dir /etc/docker-orchestrate", appName, c.Name()),
+func (c *CronInstallCommand) Examples() []command.Example {
+	return []command.Example{
+		{
+			Description: "Install systemd service",
+			Command:     fmt.Sprintf("%s %s --init systemd -f docker-compose.yml -p myproject", c.AppName(), c.Name()),
+		},
+		{
+			Description: "Install split systemd services",
+			Command:     fmt.Sprintf("%s %s --init systemd --split -f docker-compose.yml -p myproject", c.AppName(), c.Name()),
+		},
+		{
+			Description: "Install runit service",
+			Command:     fmt.Sprintf("%s %s --init runit -f docker-compose.yml -p myproject", c.AppName(), c.Name()),
+		},
+		{
+			Description: "Dry run to preview generated config",
+			Command:     fmt.Sprintf("%s %s --init systemd --dry-run -f docker-compose.yml -p myproject", c.AppName(), c.Name()),
+		},
+		{
+			Description: "Install systemd service for a config directory",
+			Command:     fmt.Sprintf("%s %s --init systemd --config-dir /etc/docker-orchestrate", c.AppName(), c.Name()),
+		},
 	}
 }
 
@@ -55,10 +70,6 @@ func (c *CronInstallCommand) Arguments() []command.Argument {
 
 func (c *CronInstallCommand) AutocompleteArgs() complete.Predictor {
 	return complete.PredictNothing
-}
-
-func (c *CronInstallCommand) ParsedArguments(args []string) (map[string]command.Argument, error) {
-	return command.ParseArguments(args, c.Arguments())
 }
 
 func (c *CronInstallCommand) FlagSet() *flag.FlagSet {
@@ -91,18 +102,15 @@ func (c *CronInstallCommand) AutocompleteFlags() complete.Flags {
 }
 
 func (c *CronInstallCommand) Run(args []string) int {
-	flags := c.FlagSet()
-	flags.Usage = func() { c.Ui.Output(c.Help()) }
-	if err := flags.Parse(args); err != nil {
-		c.Ui.Error(err.Error())
-		c.Ui.Error(command.CommandErrorText(c))
-		return 1
-	}
+	return command.Execute(c, args, func(arguments map[string]command.Argument) error {
+		return c.run(arguments)
+	})
+}
 
+func (c *CronInstallCommand) run(_ map[string]command.Argument) error {
 	logger, ok := c.Ui.(*command.ZerologUi)
 	if !ok {
-		c.Ui.Error("UI is not a ZerologUi")
-		return 1
+		return errors.New("UI is not a ZerologUi")
 	}
 
 	validInitSystems := []string{"systemd", "runit"}
@@ -114,8 +122,7 @@ func (c *CronInstallCommand) Run(args []string) int {
 		}
 	}
 	if !found {
-		c.Ui.Error(fmt.Sprintf("Invalid --init value %q: must be one of: %s", c.initSystem, strings.Join(validInitSystems, ", ")))
-		return 1
+		return fmt.Errorf("Invalid --init value %q: must be one of: %s", c.initSystem, strings.Join(validInitSystems, ", "))
 	}
 
 	// Determine the binary path
@@ -156,12 +163,12 @@ func (c *CronInstallCommand) Run(args []string) int {
 
 	switch c.initSystem {
 	case "systemd":
-		return c.installSystemd(data, logger)
+		return exitStatus(c.installSystemd(data, logger))
 	case "runit":
-		return c.installRunit(data, logger)
+		return exitStatus(c.installRunit(data, logger))
 	}
 
-	return 0
+	return nil
 }
 
 type serviceTemplateData struct {
@@ -188,7 +195,7 @@ func (c *CronInstallCommand) installSystemdCombined(data serviceTemplateData, lo
 	unitPath := fmt.Sprintf("/etc/systemd/system/%s.service", data.ServiceName)
 
 	if c.dryRun {
-		logger.Info(fmt.Sprintf("Would write %s:", unitPath))
+		logger.Output(fmt.Sprintf("Would write %s:", unitPath))
 		c.Ui.Output(buf.String())
 		return 0
 	}
@@ -230,9 +237,9 @@ func (c *CronInstallCommand) installSystemdSplit(data serviceTemplateData, logge
 	notifyUnitPath := fmt.Sprintf("/etc/systemd/system/%s.service", notifyData.ServiceName)
 
 	if c.dryRun {
-		logger.Info(fmt.Sprintf("Would write %s:", runUnitPath))
+		logger.Output(fmt.Sprintf("Would write %s:", runUnitPath))
 		c.Ui.Output(runBuf.String())
-		logger.Info(fmt.Sprintf("Would write %s:", notifyUnitPath))
+		logger.Output(fmt.Sprintf("Would write %s:", notifyUnitPath))
 		c.Ui.Output(notifyBuf.String())
 		return 0
 	}
@@ -274,7 +281,7 @@ func (c *CronInstallCommand) installRunitCombined(data serviceTemplateData, logg
 	runPath := filepath.Join(serviceDir, "run")
 
 	if c.dryRun {
-		logger.Info(fmt.Sprintf("Would write %s:", runPath))
+		logger.Output(fmt.Sprintf("Would write %s:", runPath))
 		c.Ui.Output(buf.String())
 		return 0
 	}
@@ -322,9 +329,9 @@ func (c *CronInstallCommand) installRunitSplit(data serviceTemplateData, logger 
 	notifyPath := filepath.Join(notifyServiceDir, "run")
 
 	if c.dryRun {
-		logger.Info(fmt.Sprintf("Would write %s:", runPath))
+		logger.Output(fmt.Sprintf("Would write %s:", runPath))
 		c.Ui.Output(runBuf.String())
-		logger.Info(fmt.Sprintf("Would write %s:", notifyPath))
+		logger.Output(fmt.Sprintf("Would write %s:", notifyPath))
 		c.Ui.Output(notifyBuf.String())
 		return 0
 	}
@@ -415,3 +422,12 @@ exec chpst {{.BinaryPath}} cron run {{.ProjectFlags}}
 var runitNotifyRunTemplate = `#!/bin/sh
 exec chpst {{.BinaryPath}} cron notify
 `
+
+// exitStatus returns an error that exits with code without printing
+// anything, for helpers that already reported their own errors
+func exitStatus(code int) error {
+	if code == 0 {
+		return nil
+	}
+	return &command.ExitStatus{Code: code}
+}
