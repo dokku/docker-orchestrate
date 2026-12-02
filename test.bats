@@ -1658,3 +1658,300 @@ teardown() {
   # Clean up labeled container
   docker rm -f $(docker ps -a --filter "label=com.dokku.orchestrate/run-project=bats-run-exec-history" -q) 2>/dev/null || true
 }
+
+# assert_output_has fails unless $output contains the given text, matched
+# literally and any number of times
+assert_output_has() {
+  [[ "$output" == *"$1"* ]] || flunk "expected output to contain: $1"
+}
+
+# assert_help_flags runs `<command> --help` and fails unless it succeeds and
+# lists every given flag
+assert_help_flags() {
+  local cmd="$1"
+  shift
+  # shellcheck disable=SC2086
+  run "$DOCKER_ORCHESTRATE" $cmd --help
+  echo "output: $output"
+  echo "status: $status"
+  [[ "$status" -eq 0 ]] || flunk "$cmd --help exited with $status"
+  local flag
+  for flag in "$@"; do
+    [[ "$output" == *"$flag "* ]] || flunk "$cmd --help does not list $flag"
+  done
+}
+
+CLI_MISSING_COMPOSE="${BATS_TEST_DIRNAME}/tests/fixtures/nonexistent/docker-compose.yml"
+CLI_ENV_FILE="${BATS_TEST_DIRNAME}/tests/fixtures/env-file/custom.env"
+CLI_PROJECT_DIR="${BATS_TEST_DIRNAME}/tests/fixtures/env-file"
+
+@test "[cli] version" {
+  run "$DOCKER_ORCHESTRATE" version
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  [[ -n "$output" ]] || flunk "version printed nothing"
+}
+
+@test "[cli] --version" {
+  run "$DOCKER_ORCHESTRATE" --version
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  [[ -n "$output" ]] || flunk "--version printed nothing"
+}
+
+@test "[cli] --help lists commands" {
+  run "$DOCKER_ORCHESTRATE" --help
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  local cmd
+  for cmd in cron deploy image run version; do
+    [[ "$output" == *"  $cmd "* ]] || flunk "--help does not list $cmd"
+  done
+  [[ "$output" != *"docker-cli-plugin-metadata"* ]] || flunk "--help lists the hidden docker-cli-plugin-metadata command"
+}
+
+@test "[cli] no arguments prints help and exits 2" {
+  run "$DOCKER_ORCHESTRATE"
+  echo "output: $output"
+  echo "status: $status"
+  assert_exit_status 2
+  assert_output_has "deploy"
+}
+
+@test "[cli] help <command>" {
+  run "$DOCKER_ORCHESTRATE" help deploy
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_has "--skip-databases "
+}
+
+@test "[cli] cron --help" {
+  assert_help_flags "cron" --build --config-dir --env-file "-f, --file" "-p, --project-name" --pull --reload-interval --timezone --quiet --no-color
+}
+
+@test "[cli] cron install --help" {
+  assert_help_flags "cron install" --config-dir --dry-run --env-file "-f, --file" --init "-p, --project-name" --split --quiet --no-color
+}
+
+@test "[cli] cron notify --help" {
+  assert_help_flags "cron notify" --quiet --no-color
+}
+
+@test "[cli] cron run --help" {
+  assert_help_flags "cron run" --build --config-dir --env-file "-f, --file" "-p, --project-name" --pull --reload-interval --timezone --quiet --no-color
+}
+
+@test "[cli] cron uninstall --help" {
+  assert_help_flags "cron uninstall" --dry-run --include-notify --init "-p, --project-name" --split --quiet --no-color
+}
+
+@test "[cli] deploy --help" {
+  assert_help_flags "deploy" --build --container-name-template --env-file "-f, --file" --force --profile --project-directory "-p, --project-name" --prune-images --pull --replicas --skip-databases --quiet --no-color
+  assert_output_has "[flags] [service-name]"
+}
+
+@test "[cli] image prune --help" {
+  assert_help_flags "image prune" --dry-run --env-file "-f, --file" --profile --project-directory "-p, --project-name" --quiet --no-color
+}
+
+@test "[cli] run execute --help" {
+  assert_help_flags "run execute" --build --detach --env-file "-f, --file" --profile --project-directory "-p, --project-name" --pull --quiet --no-color
+  assert_output_has "[flags] <service-name>"
+}
+
+@test "[cli] run list --help" {
+  assert_help_flags "run list" --env-file "-f, --file" --profile --project-directory "-p, --project-name" --quiet --no-color
+}
+
+@test "[cli] run list-executions --help" {
+  assert_help_flags "run list-executions" "-p, --project-name" --quiet --no-color
+}
+
+@test "[cli] docker-cli-plugin-metadata" {
+  run "$DOCKER_ORCHESTRATE" docker-cli-plugin-metadata
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_has '"SchemaVersion": "0.1.0"'
+  assert_output_has '"ShortDescription": "Deploy a Compose service"'
+
+  assert_help_flags "docker-cli-plugin-metadata" --quiet
+}
+
+@test "[cli] docker plugin invocation" {
+  run "$DOCKER_ORCHESTRATE" orchestrate deploy --help
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_has "--skip-databases "
+
+  run "$DOCKER_ORCHESTRATE" orchestrate version
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}
+
+@test "[cli] unknown flags exit 2" {
+  run "$DOCKER_ORCHESTRATE" deploy --nonexistent-flag
+  echo "output: $output"
+  echo "status: $status"
+  assert_exit_status 2
+  assert_output_has "unknown flag"
+}
+
+@test "[cli] unknown commands exit 127" {
+  local code=0
+  "$DOCKER_ORCHESTRATE" nonexistent-command || code=$?
+  echo "status: $code"
+  [[ "$code" -eq 127 ]] || flunk "expected exit status 127, got $code"
+}
+
+@test "[cli] deploy accepts existing flags" {
+  run "$DOCKER_ORCHESTRATE" deploy --build --force --replicas 2 --profile default --container-name-template "{{.ServiceName}}" --env-file "$CLI_ENV_FILE" -f "$CLI_MISSING_COMPOSE" --project-directory "$CLI_PROJECT_DIR" -p bats-cli --prune-images --pull always --skip-databases --quiet --no-color web
+  echo "output: $output"
+  echo "status: $status"
+  assert_exit_status 1
+  assert_output_has "error loading project"
+}
+
+@test "[cli] image prune accepts existing flags" {
+  run "$DOCKER_ORCHESTRATE" image prune --dry-run --env-file "$CLI_ENV_FILE" -f "$CLI_MISSING_COMPOSE" --profile default --project-directory "$CLI_PROJECT_DIR" -p bats-cli --quiet --no-color
+  echo "output: $output"
+  echo "status: $status"
+  assert_exit_status 1
+  assert_output_has "error loading project"
+}
+
+@test "[cli] run execute accepts existing flags" {
+  run "$DOCKER_ORCHESTRATE" run execute --build --detach --env-file "$CLI_ENV_FILE" -f "$CLI_MISSING_COMPOSE" --profile default --project-directory "$CLI_PROJECT_DIR" -p bats-cli --pull always --quiet --no-color web
+  echo "output: $output"
+  echo "status: $status"
+  assert_exit_status 1
+  assert_output_has "error loading project"
+}
+
+@test "[cli] run list accepts existing flags" {
+  run "$DOCKER_ORCHESTRATE" run list --env-file "$CLI_ENV_FILE" -f "$CLI_MISSING_COMPOSE" --profile default --project-directory "$CLI_PROJECT_DIR" -p bats-cli --quiet --no-color
+  echo "output: $output"
+  echo "status: $status"
+  assert_exit_status 1
+  assert_output_has "error loading project"
+}
+
+@test "[cli] run list-executions accepts existing flags" {
+  run "$DOCKER_ORCHESTRATE" run list-executions -p bats-cli-none --quiet --no-color
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_has "No executions found"
+}
+
+@test "[cli] cron accepts existing flags" {
+  run "$DOCKER_ORCHESTRATE" cron --build --env-file "$CLI_ENV_FILE" -f "$CLI_MISSING_COMPOSE" -p bats-cli --pull always --reload-interval 30s --timezone UTC --quiet --no-color
+  echo "output: $output"
+  echo "status: $status"
+  assert_exit_status 1
+  assert_output_has "Error loading projects"
+
+  run "$DOCKER_ORCHESTRATE" cron --config-dir "${BATS_TEST_DIRNAME}/tests/fixtures/nonexistent" --reload-interval 30s --timezone UTC
+  echo "output: $output"
+  echo "status: $status"
+  assert_exit_status 1
+  assert_output_has "Error loading projects"
+}
+
+@test "[cli] cron rejects mixed project modes" {
+  run "$DOCKER_ORCHESTRATE" cron -f "$CLI_MISSING_COMPOSE" --config-dir "$CLI_PROJECT_DIR"
+  echo "output: $output"
+  echo "status: $status"
+  assert_exit_status 2
+  assert_output_has "Cannot use both single-project flags (-f/-p) and --config-dir together"
+}
+
+@test "[cli] cron run accepts existing flags" {
+  run "$DOCKER_ORCHESTRATE" cron run --build --env-file "$CLI_ENV_FILE" -f "$CLI_MISSING_COMPOSE" -p bats-cli --pull always --reload-interval 30s --timezone UTC --quiet --no-color
+  echo "output: $output"
+  echo "status: $status"
+  assert_exit_status 1
+  assert_output_has "Error loading projects"
+
+  run "$DOCKER_ORCHESTRATE" cron run -f "$CLI_MISSING_COMPOSE" --config-dir "$CLI_PROJECT_DIR"
+  echo "output: $output"
+  echo "status: $status"
+  assert_exit_status 2
+}
+
+@test "[cli] cron install accepts existing flags" {
+  run "$DOCKER_ORCHESTRATE" cron install --config-dir "$CLI_PROJECT_DIR" --dry-run --env-file "$CLI_ENV_FILE" -f "$CLI_MISSING_COMPOSE" --init systemd -p bats-cli --split --no-color
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_has "Would write /etc/systemd/system/docker-orchestrate-cron-bats-cli-run.service:"
+  assert_output_has "Would write /etc/systemd/system/docker-orchestrate-cron-bats-cli-notify.service:"
+}
+
+@test "[cli] cron uninstall accepts existing flags" {
+  run "$DOCKER_ORCHESTRATE" cron uninstall --dry-run --include-notify --init runit -p bats-cli --split --no-color
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_has "Would remove"
+}
+
+@test "[cli] --quiet keeps dry-run reports" {
+  run "$DOCKER_ORCHESTRATE" cron uninstall --dry-run --init systemd -p bats-cli --quiet
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_has "Would remove: /etc/systemd/system/docker-orchestrate-cron-bats-cli.service"
+}
+
+@test "[cli] --quiet hides deploy progress" {
+  cd "${BATS_TEST_DIRNAME}/tests/fixtures/pull-policy"
+
+  run "$DOCKER_ORCHESTRATE" deploy --project-name bats-cli-quiet --pull missing web
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_has "Deploying service web"
+  assert_output_has "Scaling up containers"
+
+  run "$DOCKER_ORCHESTRATE" deploy --project-name bats-cli-quiet --pull missing --force --quiet web
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  [[ "$output" != *"Deploying service"* ]] || flunk "--quiet printed the deploy header"
+  [[ "$output" != *"Scaling up containers"* ]] || flunk "--quiet printed deploy progress"
+}
+
+@test "[cli] FORCE_COLOR colors output" {
+  FORCE_COLOR=1 run "$DOCKER_ORCHESTRATE" deploy -f "$CLI_MISSING_COMPOSE"
+  echo "output: $output"
+  echo "status: $status"
+  assert_exit_status 1
+  [[ "$output" == *$'\e['* ]] || flunk "FORCE_COLOR output is not colored"
+}
+
+@test "[cli] --no-color disables colors" {
+  FORCE_COLOR=1 run "$DOCKER_ORCHESTRATE" deploy -f "$CLI_MISSING_COMPOSE" --no-color
+  echo "output: $output"
+  echo "status: $status"
+  assert_exit_status 1
+  [[ "$output" != *$'\e['* ]] || flunk "--no-color output is colored"
+
+  FORCE_COLOR=1 run "$DOCKER_ORCHESTRATE" --no-color deploy -f "$CLI_MISSING_COMPOSE"
+  assert_exit_status 1
+  [[ "$output" != *$'\e['* ]] || flunk "global --no-color output is colored"
+
+  FORCE_COLOR=1 NO_COLOR=1 run "$DOCKER_ORCHESTRATE" deploy -f "$CLI_MISSING_COMPOSE"
+  assert_exit_status 1
+  [[ "$output" != *$'\e['* ]] || flunk "NO_COLOR output is colored"
+
+  FORCE_COLOR=1 DOCKER_ORCHESTRATE_NO_COLOR=1 run "$DOCKER_ORCHESTRATE" deploy -f "$CLI_MISSING_COMPOSE"
+  assert_exit_status 1
+  [[ "$output" != *$'\e['* ]] || flunk "DOCKER_ORCHESTRATE_NO_COLOR output is colored"
+}

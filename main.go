@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"os"
 
 	"github.com/dokku/docker-orchestrate/commands"
@@ -23,25 +22,18 @@ func main() {
 
 // Executes the specified subcommand
 func Run(args []string) int {
-	ctx := context.Background()
-	commandMeta := command.SetupRun(ctx, AppName, Version, args)
-	commandMeta.Ui = command.HumanZerologUiWithFields(commandMeta.Ui, make(map[string]interface{}, 0))
-	cliArgs := os.Args[1:]
-	if len(os.Args) > 2 && os.Args[1] == "orchestrate" {
-		cliArgs = os.Args[2:]
+	// the docker cli invokes plugins as `docker-orchestrate orchestrate <args>`
+	if len(args) > 1 && args[0] == "orchestrate" {
+		args = args[1:]
 	}
 
-	c := cli.NewCLI(AppName, Version)
-	c.Args = cliArgs
-	c.Commands = command.Commands(ctx, commandMeta, Commands)
-	c.HiddenCommands = []string{"docker-cli-plugin-metadata"}
-	exitCode, err := c.Run()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error executing CLI: %s\n", err.Error())
-		return 1
-	}
-
-	return exitCode
+	return command.Main(context.Background(), AppName, Version, args, Commands,
+		command.WithUi(func(u cli.Ui) cli.Ui {
+			return command.HumanZerologUiWithFields(u, make(map[string]interface{}, 0))
+		}),
+		// the cron commands wait for running tasks to finish on shutdown
+		command.WithGracePeriod(0),
+	)
 }
 
 // Returns a list of implemented commands

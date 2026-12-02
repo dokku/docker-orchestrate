@@ -2,8 +2,8 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -44,11 +44,16 @@ func (c *DeployCommand) Help() string {
 	return command.CommandHelp(c)
 }
 
-func (c *DeployCommand) Examples() map[string]string {
-	appName := os.Getenv("CLI_APP_NAME")
-	return map[string]string{
-		"Deploy the entire Compose project": fmt.Sprintf("%s %s", appName, c.Name()),
-		"Deploy a specific service":         fmt.Sprintf("%s %s web", appName, c.Name()),
+func (c *DeployCommand) Examples() []command.Example {
+	return []command.Example{
+		{
+			Description: "Deploy the entire Compose project",
+			Command:     fmt.Sprintf("%s %s", c.AppName(), c.Name()),
+		},
+		{
+			Description: "Deploy a specific service",
+			Command:     fmt.Sprintf("%s %s web", c.AppName(), c.Name()),
+		},
 	}
 }
 
@@ -65,10 +70,6 @@ func (c *DeployCommand) Arguments() []command.Argument {
 
 func (c *DeployCommand) AutocompleteArgs() complete.Predictor {
 	return complete.PredictNothing
-}
-
-func (c *DeployCommand) ParsedArguments(args []string) (map[string]command.Argument, error) {
-	return command.ParseArguments(args, c.Arguments())
 }
 
 func (c *DeployCommand) FlagSet() *flag.FlagSet {
@@ -109,32 +110,21 @@ func (c *DeployCommand) AutocompleteFlags() complete.Flags {
 }
 
 func (c *DeployCommand) Run(args []string) int {
-	flags := c.FlagSet()
-	flags.Usage = func() { c.Ui.Output(c.Help()) }
-	if err := flags.Parse(args); err != nil {
-		c.Ui.Error(err.Error())
-		c.Ui.Error(command.CommandErrorText(c))
-		return 1
-	}
+	return command.Execute(c, args, func(arguments map[string]command.Argument) error {
+		return c.run(arguments)
+	})
+}
 
-	arguments, err := c.ParsedArguments(flags.Args())
-	if err != nil {
-		c.Ui.Error(err.Error())
-		c.Ui.Error(command.CommandErrorText(c))
-		return 1
-	}
-
+func (c *DeployCommand) run(arguments map[string]command.Argument) error {
 	validPullPolicies := []string{"always", "missing", "never"}
 	if c.pull != "" && !slices.Contains(validPullPolicies, c.pull) {
-		c.Ui.Error(fmt.Sprintf("invalid --pull value %q: must be one of: always, missing, never", c.pull))
-		return 1
+		return fmt.Errorf("invalid --pull value %q: must be one of: always, missing, never", c.pull)
 	}
 
 	if len(c.files) == 0 {
 		detectedFile, detectErr := internal.ComposeFile()
 		if detectErr != nil {
-			c.Ui.Error(detectErr.Error())
-			return 1
+			return detectErr
 		}
 		c.files = []string{detectedFile}
 	}
@@ -152,35 +142,30 @@ func (c *DeployCommand) Run(args []string) int {
 		var envErr error
 		envVars, envErr = dotenv.Read(c.envFiles...)
 		if envErr != nil {
-			c.Ui.Error(fmt.Sprintf("error reading env files: %v", envErr))
-			return 1
+			return fmt.Errorf("error reading env files: %v", envErr)
 		}
 	}
 
 	ctx := context.Background()
 	project, err := internal.ComposeProject(ctx, c.projectName, c.files, c.profiles, c.envFiles)
 	if err != nil {
-		c.Ui.Error(err.Error())
-		return 1
+		return err
 	}
 
 	client, err := internal.NewDockerClient()
 	if err != nil {
-		c.Ui.Error(err.Error())
-		return 1
+		return err
 	}
 
 	logger, ok := c.Ui.(*command.ZerologUi)
 	if !ok {
-		c.Ui.Error("UI is not a ZerologUi")
-		return 1
+		return errors.New("UI is not a ZerologUi")
 	}
 
 	serviceName := arguments["service-name"].StringValue()
 	if serviceName == "" {
 		if c.replicas > 0 {
-			c.Ui.Error("--replicas flag requires a service name argument")
-			return 1
+			return errors.New("--replicas flag requires a service name argument")
 		}
 
 		logger.LogHeader1(fmt.Sprintf("Deploying entire project from %s", strings.Join(c.files, ", ")))
@@ -200,11 +185,10 @@ func (c *DeployCommand) Run(args []string) int {
 			SkipDatabases:         c.skipDatabases,
 		})
 		if err != nil {
-			c.Ui.Error(err.Error())
-			return 1
+			return err
 		}
 		logger.Info("Entire project deployed")
-		return 0
+		return nil
 	}
 
 	logger.LogHeader2(fmt.Sprintf("Deploying service %s", serviceName))
@@ -225,8 +209,7 @@ func (c *DeployCommand) Run(args []string) int {
 		SkipDatabases:         c.skipDatabases,
 	})
 	if err != nil {
-		c.Ui.Error(err.Error())
-		return 1
+		return err
 	}
 
 	if c.pruneImages {
@@ -240,5 +223,5 @@ func (c *DeployCommand) Run(args []string) int {
 		}
 	}
 
-	return 0
+	return nil
 }

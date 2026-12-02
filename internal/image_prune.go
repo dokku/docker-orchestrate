@@ -83,7 +83,7 @@ func PruneImages(ctx context.Context, input PruneImagesInput) ([]PrunedImage, er
 
 		label := imageLabel(img)
 		if input.DryRun {
-			input.Logger.Info(fmt.Sprintf("Would remove image %s", label))
+			input.Logger.Output(fmt.Sprintf("Would remove image %s", label))
 			pruned = append(pruned, PrunedImage{ID: img.ID, Tags: img.RepoTags})
 			continue
 		}

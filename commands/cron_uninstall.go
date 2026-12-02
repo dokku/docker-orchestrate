@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -34,14 +35,28 @@ func (c *CronUninstallCommand) Help() string {
 	return command.CommandHelp(c)
 }
 
-func (c *CronUninstallCommand) Examples() map[string]string {
-	appName := os.Getenv("CLI_APP_NAME")
-	return map[string]string{
-		"Uninstall systemd service":                fmt.Sprintf("%s %s --init systemd -p myproject", appName, c.Name()),
-		"Uninstall split systemd services":         fmt.Sprintf("%s %s --init systemd --split -p myproject", appName, c.Name()),
-		"Uninstall runit service":                  fmt.Sprintf("%s %s --init runit -p myproject", appName, c.Name()),
-		"Dry run to preview what would be removed": fmt.Sprintf("%s %s --init systemd --dry-run -p myproject", appName, c.Name()),
-		"Uninstall including the shared notifier":  fmt.Sprintf("%s %s --init systemd --split --include-notify", appName, c.Name()),
+func (c *CronUninstallCommand) Examples() []command.Example {
+	return []command.Example{
+		{
+			Description: "Uninstall systemd service",
+			Command:     fmt.Sprintf("%s %s --init systemd -p myproject", c.AppName(), c.Name()),
+		},
+		{
+			Description: "Uninstall split systemd services",
+			Command:     fmt.Sprintf("%s %s --init systemd --split -p myproject", c.AppName(), c.Name()),
+		},
+		{
+			Description: "Uninstall runit service",
+			Command:     fmt.Sprintf("%s %s --init runit -p myproject", c.AppName(), c.Name()),
+		},
+		{
+			Description: "Dry run to preview what would be removed",
+			Command:     fmt.Sprintf("%s %s --init systemd --dry-run -p myproject", c.AppName(), c.Name()),
+		},
+		{
+			Description: "Uninstall including the shared notifier",
+			Command:     fmt.Sprintf("%s %s --init systemd --split --include-notify", c.AppName(), c.Name()),
+		},
 	}
 }
 
@@ -51,10 +66,6 @@ func (c *CronUninstallCommand) Arguments() []command.Argument {
 
 func (c *CronUninstallCommand) AutocompleteArgs() complete.Predictor {
 	return complete.PredictNothing
-}
-
-func (c *CronUninstallCommand) ParsedArguments(args []string) (map[string]command.Argument, error) {
-	return command.ParseArguments(args, c.Arguments())
 }
 
 func (c *CronUninstallCommand) FlagSet() *flag.FlagSet {
@@ -82,18 +93,15 @@ func (c *CronUninstallCommand) AutocompleteFlags() complete.Flags {
 }
 
 func (c *CronUninstallCommand) Run(args []string) int {
-	flags := c.FlagSet()
-	flags.Usage = func() { c.Ui.Output(c.Help()) }
-	if err := flags.Parse(args); err != nil {
-		c.Ui.Error(err.Error())
-		c.Ui.Error(command.CommandErrorText(c))
-		return 1
-	}
+	return command.Execute(c, args, func(arguments map[string]command.Argument) error {
+		return c.run(arguments)
+	})
+}
 
+func (c *CronUninstallCommand) run(_ map[string]command.Argument) error {
 	logger, ok := c.Ui.(*command.ZerologUi)
 	if !ok {
-		c.Ui.Error("UI is not a ZerologUi")
-		return 1
+		return errors.New("UI is not a ZerologUi")
 	}
 
 	validInitSystems := []string{"systemd", "runit"}
@@ -105,8 +113,7 @@ func (c *CronUninstallCommand) Run(args []string) int {
 		}
 	}
 	if !found {
-		c.Ui.Error(fmt.Sprintf("Invalid --init value %q: must be one of: %s", c.initSystem, strings.Join(validInitSystems, ", ")))
-		return 1
+		return fmt.Errorf("Invalid --init value %q: must be one of: %s", c.initSystem, strings.Join(validInitSystems, ", "))
 	}
 
 	// Determine the service name
@@ -117,12 +124,12 @@ func (c *CronUninstallCommand) Run(args []string) int {
 
 	switch c.initSystem {
 	case "systemd":
-		return c.uninstallSystemd(serviceName, logger)
+		return exitStatus(c.uninstallSystemd(serviceName, logger))
 	case "runit":
-		return c.uninstallRunit(serviceName, logger)
+		return exitStatus(c.uninstallRunit(serviceName, logger))
 	}
 
-	return 0
+	return nil
 }
 
 func (c *CronUninstallCommand) uninstallSystemd(serviceName string, logger *command.ZerologUi) int {
@@ -161,7 +168,7 @@ func (c *CronUninstallCommand) uninstallRunit(serviceName string, logger *comman
 	// Remove symlinks first
 	for _, link := range symlinks {
 		if c.dryRun {
-			logger.Info(fmt.Sprintf("Would remove symlink: %s", link))
+			logger.Output(fmt.Sprintf("Would remove symlink: %s", link))
 			continue
 		}
 		if _, err := os.Lstat(link); err == nil {
@@ -179,7 +186,7 @@ func (c *CronUninstallCommand) uninstallRunit(serviceName string, logger *comman
 func (c *CronUninstallCommand) removeFiles(paths []string, logger *command.ZerologUi) int {
 	for _, path := range paths {
 		if c.dryRun {
-			logger.Info(fmt.Sprintf("Would remove: %s", path))
+			logger.Output(fmt.Sprintf("Would remove: %s", path))
 			continue
 		}
 
@@ -204,7 +211,7 @@ func (c *CronUninstallCommand) removeFiles(paths []string, logger *command.Zerol
 func (c *CronUninstallCommand) removeDirs(paths []string, logger *command.ZerologUi) int {
 	for _, path := range paths {
 		if c.dryRun {
-			logger.Info(fmt.Sprintf("Would remove directory: %s", path))
+			logger.Output(fmt.Sprintf("Would remove directory: %s", path))
 			continue
 		}
 

@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -40,13 +41,24 @@ func (c *CronCommand) Help() string {
 	return command.CommandHelp(c)
 }
 
-func (c *CronCommand) Examples() map[string]string {
-	appName := os.Getenv("CLI_APP_NAME")
-	return map[string]string{
-		"Run cron for a single project":   fmt.Sprintf("%s %s -f docker-compose.yml -p myproject", appName, c.Name()),
-		"Run cron for a config directory": fmt.Sprintf("%s %s --config-dir /etc/docker-orchestrate", appName, c.Name()),
-		"Run cron with a custom timezone": fmt.Sprintf("%s %s --config-dir /etc/docker-orchestrate --timezone America/New_York", appName, c.Name()),
-		"Run cron with a reload interval": fmt.Sprintf("%s %s --config-dir /etc/docker-orchestrate --reload-interval 120s", appName, c.Name()),
+func (c *CronCommand) Examples() []command.Example {
+	return []command.Example{
+		{
+			Description: "Run cron for a single project",
+			Command:     fmt.Sprintf("%s %s -f docker-compose.yml -p myproject", c.AppName(), c.Name()),
+		},
+		{
+			Description: "Run cron for a config directory",
+			Command:     fmt.Sprintf("%s %s --config-dir /etc/docker-orchestrate", c.AppName(), c.Name()),
+		},
+		{
+			Description: "Run cron with a custom timezone",
+			Command:     fmt.Sprintf("%s %s --config-dir /etc/docker-orchestrate --timezone America/New_York", c.AppName(), c.Name()),
+		},
+		{
+			Description: "Run cron with a reload interval",
+			Command:     fmt.Sprintf("%s %s --config-dir /etc/docker-orchestrate --reload-interval 120s", c.AppName(), c.Name()),
+		},
 	}
 }
 
@@ -56,10 +68,6 @@ func (c *CronCommand) Arguments() []command.Argument {
 
 func (c *CronCommand) AutocompleteArgs() complete.Predictor {
 	return complete.PredictNothing
-}
-
-func (c *CronCommand) ParsedArguments(args []string) (map[string]command.Argument, error) {
-	return command.ParseArguments(args, c.Arguments())
 }
 
 func (c *CronCommand) FlagSet() *flag.FlagSet {
@@ -94,38 +102,30 @@ func (c *CronCommand) AutocompleteFlags() complete.Flags {
 }
 
 func (c *CronCommand) Run(args []string) int {
-	flags := c.FlagSet()
-	flags.Usage = func() { c.Ui.Output(c.Help()) }
-	if err := flags.Parse(args); err != nil {
-		c.Ui.Error(err.Error())
-		c.Ui.Error(command.CommandErrorText(c))
-		return 1
-	}
+	return command.Execute(c, args, func(arguments map[string]command.Argument) error {
+		return c.run(arguments)
+	})
+}
 
+func (c *CronCommand) run(_ map[string]command.Argument) error {
 	logger, ok := c.Ui.(*command.ZerologUi)
 	if !ok {
-		c.Ui.Error("UI is not a ZerologUi")
-		return 1
+		return errors.New("UI is not a ZerologUi")
 	}
 
 	// Validate: either single-project flags or config-dir, not both
 	hasSingleProject := len(c.files) > 0 || c.projectName != ""
 	hasMultiProject := c.configDir != ""
 	if hasSingleProject && hasMultiProject {
-		c.Ui.Error("Cannot use both single-project flags (-f/-p) and --config-dir together")
-		c.Ui.Error(command.CommandErrorText(c))
-		return 1
+		return command.NewUsageError("Cannot use both single-project flags (-f/-p) and --config-dir together")
 	}
 	if !hasSingleProject && !hasMultiProject {
-		c.Ui.Error("Either -f/-p (single project) or --config-dir (multi-project) is required")
-		c.Ui.Error(command.CommandErrorText(c))
-		return 1
+		return command.NewUsageError("Either -f/-p (single project) or --config-dir (multi-project) is required")
 	}
 
 	reloadInterval, err := time.ParseDuration(c.reloadInterval)
 	if err != nil {
-		c.Ui.Error(fmt.Sprintf("Invalid --reload-interval: %v", err))
-		return 1
+		return fmt.Errorf("Invalid --reload-interval: %v", err)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -135,15 +135,13 @@ func (c *CronCommand) Run(args []string) int {
 	loadProjects := c.projectLoader()
 	projects, err := loadProjects()
 	if err != nil {
-		c.Ui.Error(fmt.Sprintf("Error loading projects: %v", err))
-		return 1
+		return fmt.Errorf("Error loading projects: %v", err)
 	}
 
 	// Create Docker client
 	client, err := internal.NewDockerClient()
 	if err != nil {
-		c.Ui.Error(err.Error())
-		return 1
+		return err
 	}
 	defer client.Close()
 
@@ -170,8 +168,7 @@ func (c *CronCommand) Run(args []string) int {
 
 	scheduler, err := internal.NewCronScheduler(projects, spawner, logger)
 	if err != nil {
-		c.Ui.Error(fmt.Sprintf("Error creating scheduler: %v", err))
-		return 1
+		return fmt.Errorf("Error creating scheduler: %v", err)
 	}
 
 	scheduler.Start()
@@ -195,7 +192,7 @@ func (c *CronCommand) Run(args []string) int {
 	cancel()
 
 	logger.Info("Cron scheduler stopped")
-	return 0
+	return nil
 }
 
 // projectLoader returns a function that loads cron projects based on the configured mode

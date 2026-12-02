@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -30,10 +31,12 @@ func (c *CronNotifyCommand) Help() string {
 	return command.CommandHelp(c)
 }
 
-func (c *CronNotifyCommand) Examples() map[string]string {
-	appName := os.Getenv("CLI_APP_NAME")
-	return map[string]string{
-		"Run the cron notifier": fmt.Sprintf("%s %s", appName, c.Name()),
+func (c *CronNotifyCommand) Examples() []command.Example {
+	return []command.Example{
+		{
+			Description: "Run the cron notifier",
+			Command:     fmt.Sprintf("%s %s", c.AppName(), c.Name()),
+		},
 	}
 }
 
@@ -43,10 +46,6 @@ func (c *CronNotifyCommand) Arguments() []command.Argument {
 
 func (c *CronNotifyCommand) AutocompleteArgs() complete.Predictor {
 	return complete.PredictNothing
-}
-
-func (c *CronNotifyCommand) ParsedArguments(args []string) (map[string]command.Argument, error) {
-	return command.ParseArguments(args, c.Arguments())
 }
 
 func (c *CronNotifyCommand) FlagSet() *flag.FlagSet {
@@ -62,18 +61,15 @@ func (c *CronNotifyCommand) AutocompleteFlags() complete.Flags {
 }
 
 func (c *CronNotifyCommand) Run(args []string) int {
-	flags := c.FlagSet()
-	flags.Usage = func() { c.Ui.Output(c.Help()) }
-	if err := flags.Parse(args); err != nil {
-		c.Ui.Error(err.Error())
-		c.Ui.Error(command.CommandErrorText(c))
-		return 1
-	}
+	return command.Execute(c, args, func(arguments map[string]command.Argument) error {
+		return c.run(arguments)
+	})
+}
 
+func (c *CronNotifyCommand) run(_ map[string]command.Argument) error {
 	logger, ok := c.Ui.(*command.ZerologUi)
 	if !ok {
-		c.Ui.Error("UI is not a ZerologUi")
-		return 1
+		return errors.New("UI is not a ZerologUi")
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -82,8 +78,7 @@ func (c *CronNotifyCommand) Run(args []string) int {
 	// Create Docker client
 	client, err := internal.NewDockerClient()
 	if err != nil {
-		c.Ui.Error(err.Error())
-		return 1
+		return err
 	}
 	defer client.Close()
 
@@ -110,5 +105,5 @@ func (c *CronNotifyCommand) Run(args []string) int {
 	<-notifierDone
 
 	logger.Info("Cron notifier stopped")
-	return 0
+	return nil
 }

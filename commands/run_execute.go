@@ -2,8 +2,8 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 
@@ -40,13 +40,24 @@ func (c *RunExecuteCommand) Help() string {
 	return command.CommandHelp(c)
 }
 
-func (c *RunExecuteCommand) Examples() map[string]string {
-	appName := os.Getenv("CLI_APP_NAME")
-	return map[string]string{
-		"Run a one-shot service":           fmt.Sprintf("%s %s migrate", appName, c.Name()),
-		"Run a service in detached mode":   fmt.Sprintf("%s %s --detach export", appName, c.Name()),
-		"Build images before running":      fmt.Sprintf("%s %s --build seed", appName, c.Name()),
-		"Run with a specific compose file": fmt.Sprintf("%s %s -f docker-compose.prod.yaml -p myproject migrate", appName, c.Name()),
+func (c *RunExecuteCommand) Examples() []command.Example {
+	return []command.Example{
+		{
+			Description: "Run a one-shot service",
+			Command:     fmt.Sprintf("%s %s migrate", c.AppName(), c.Name()),
+		},
+		{
+			Description: "Run a service in detached mode",
+			Command:     fmt.Sprintf("%s %s --detach export", c.AppName(), c.Name()),
+		},
+		{
+			Description: "Build images before running",
+			Command:     fmt.Sprintf("%s %s --build seed", c.AppName(), c.Name()),
+		},
+		{
+			Description: "Run with a specific compose file",
+			Command:     fmt.Sprintf("%s %s -f docker-compose.prod.yaml -p myproject migrate", c.AppName(), c.Name()),
+		},
 	}
 }
 
@@ -63,10 +74,6 @@ func (c *RunExecuteCommand) Arguments() []command.Argument {
 
 func (c *RunExecuteCommand) AutocompleteArgs() complete.Predictor {
 	return complete.PredictNothing
-}
-
-func (c *RunExecuteCommand) ParsedArguments(args []string) (map[string]command.Argument, error) {
-	return command.ParseArguments(args, c.Arguments())
 }
 
 func (c *RunExecuteCommand) FlagSet() *flag.FlagSet {
@@ -99,32 +106,21 @@ func (c *RunExecuteCommand) AutocompleteFlags() complete.Flags {
 }
 
 func (c *RunExecuteCommand) Run(args []string) int {
-	flags := c.FlagSet()
-	flags.Usage = func() { c.Ui.Output(c.Help()) }
-	if err := flags.Parse(args); err != nil {
-		c.Ui.Error(err.Error())
-		c.Ui.Error(command.CommandErrorText(c))
-		return 1
-	}
+	return command.Execute(c, args, func(arguments map[string]command.Argument) error {
+		return c.run(arguments)
+	})
+}
 
-	arguments, err := c.ParsedArguments(flags.Args())
-	if err != nil {
-		c.Ui.Error(err.Error())
-		c.Ui.Error(command.CommandErrorText(c))
-		return 1
-	}
-
+func (c *RunExecuteCommand) run(arguments map[string]command.Argument) error {
 	validPullPolicies := []string{"always", "missing", "never"}
 	if c.pull != "" && !slices.Contains(validPullPolicies, c.pull) {
-		c.Ui.Error(fmt.Sprintf("invalid --pull value %q: must be one of: always, missing, never", c.pull))
-		return 1
+		return fmt.Errorf("invalid --pull value %q: must be one of: always, missing, never", c.pull)
 	}
 
 	if len(c.files) == 0 {
 		detectedFile, detectErr := internal.ComposeFile()
 		if detectErr != nil {
-			c.Ui.Error(detectErr.Error())
-			return 1
+			return detectErr
 		}
 		c.files = []string{detectedFile}
 	}
@@ -142,28 +138,24 @@ func (c *RunExecuteCommand) Run(args []string) int {
 		var envErr error
 		envVars, envErr = dotenv.Read(c.envFiles...)
 		if envErr != nil {
-			c.Ui.Error(fmt.Sprintf("error reading env files: %v", envErr))
-			return 1
+			return fmt.Errorf("error reading env files: %v", envErr)
 		}
 	}
 
 	ctx := context.Background()
 	project, err := internal.ComposeProject(ctx, c.projectName, c.files, c.profiles, c.envFiles)
 	if err != nil {
-		c.Ui.Error(err.Error())
-		return 1
+		return err
 	}
 
 	client, err := internal.NewDockerClient()
 	if err != nil {
-		c.Ui.Error(err.Error())
-		return 1
+		return err
 	}
 
 	logger, ok := c.Ui.(*command.ZerologUi)
 	if !ok {
-		c.Ui.Error("UI is not a ZerologUi")
-		return 1
+		return errors.New("UI is not a ZerologUi")
 	}
 
 	serviceName := arguments["service-name"].StringValue()
@@ -182,13 +174,12 @@ func (c *RunExecuteCommand) Run(args []string) int {
 		ServiceName:  serviceName,
 	})
 	if err != nil {
-		c.Ui.Error(err.Error())
-		return 1
+		return err
 	}
 
 	if c.detach {
 		logger.Info(fmt.Sprintf("Service %s started in background", serviceName))
 	}
 
-	return 0
+	return nil
 }

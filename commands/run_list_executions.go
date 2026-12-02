@@ -3,7 +3,6 @@ package commands
 import (
 	"context"
 	"fmt"
-	"os"
 
 	"github.com/dokku/docker-orchestrate/internal"
 	"github.com/josegonzalez/cli-skeleton/command"
@@ -30,11 +29,16 @@ func (c *RunListExecutionsCommand) Help() string {
 	return command.CommandHelp(c)
 }
 
-func (c *RunListExecutionsCommand) Examples() map[string]string {
-	appName := os.Getenv("CLI_APP_NAME")
-	return map[string]string{
-		"List all executions":           fmt.Sprintf("%s %s", appName, c.Name()),
-		"List executions for a project": fmt.Sprintf("%s %s -p myproject", appName, c.Name()),
+func (c *RunListExecutionsCommand) Examples() []command.Example {
+	return []command.Example{
+		{
+			Description: "List all executions",
+			Command:     fmt.Sprintf("%s %s", c.AppName(), c.Name()),
+		},
+		{
+			Description: "List executions for a project",
+			Command:     fmt.Sprintf("%s %s -p myproject", c.AppName(), c.Name()),
+		},
 	}
 }
 
@@ -44,10 +48,6 @@ func (c *RunListExecutionsCommand) Arguments() []command.Argument {
 
 func (c *RunListExecutionsCommand) AutocompleteArgs() complete.Predictor {
 	return complete.PredictNothing
-}
-
-func (c *RunListExecutionsCommand) ParsedArguments(args []string) (map[string]command.Argument, error) {
-	return command.ParseArguments(args, c.Arguments())
 }
 
 func (c *RunListExecutionsCommand) FlagSet() *flag.FlagSet {
@@ -66,19 +66,16 @@ func (c *RunListExecutionsCommand) AutocompleteFlags() complete.Flags {
 }
 
 func (c *RunListExecutionsCommand) Run(args []string) int {
-	flags := c.FlagSet()
-	flags.Usage = func() { c.Ui.Output(c.Help()) }
-	if err := flags.Parse(args); err != nil {
-		c.Ui.Error(err.Error())
-		c.Ui.Error(command.CommandErrorText(c))
-		return 1
-	}
+	return command.Execute(c, args, func(arguments map[string]command.Argument) error {
+		return c.run(arguments)
+	})
+}
 
+func (c *RunListExecutionsCommand) run(_ map[string]command.Argument) error {
 	ctx := context.Background()
 	client, err := internal.NewDockerClient()
 	if err != nil {
-		c.Ui.Error(err.Error())
-		return 1
+		return err
 	}
 	defer client.Close()
 
@@ -87,13 +84,12 @@ func (c *RunListExecutionsCommand) Run(args []string) int {
 		ProjectName: c.projectName,
 	})
 	if err != nil {
-		c.Ui.Error(err.Error())
-		return 1
+		return err
 	}
 
 	if len(executions) == 0 {
 		c.Ui.Output("No executions found")
-		return 0
+		return nil
 	}
 
 	c.Ui.Output(fmt.Sprintf("%-50s %-20s %-10s %-10s %s", "CONTAINER", "SERVICE", "STATUS", "EXIT CODE", "TRIGGERED AT"))
@@ -105,5 +101,5 @@ func (c *RunListExecutionsCommand) Run(args []string) int {
 		c.Ui.Output(fmt.Sprintf("%-50s %-20s %-10s %-10s %s", exec.ContainerName, exec.Service, exec.Status, exitCode, exec.TriggeredAt))
 	}
 
-	return 0
+	return nil
 }

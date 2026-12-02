@@ -2,8 +2,8 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/dokku/docker-orchestrate/internal"
@@ -36,12 +36,20 @@ func (c *ImagePruneCommand) Help() string {
 	return command.CommandHelp(c)
 }
 
-func (c *ImagePruneCommand) Examples() map[string]string {
-	appName := os.Getenv("CLI_APP_NAME")
-	return map[string]string{
-		"Prune leftover images for the project": fmt.Sprintf("%s %s", appName, c.Name()),
-		"Preview which images would be pruned":  fmt.Sprintf("%s %s --dry-run", appName, c.Name()),
-		"Prune leftover images for a project":   fmt.Sprintf("%s %s -p myproject", appName, c.Name()),
+func (c *ImagePruneCommand) Examples() []command.Example {
+	return []command.Example{
+		{
+			Description: "Prune leftover images for the project",
+			Command:     fmt.Sprintf("%s %s", c.AppName(), c.Name()),
+		},
+		{
+			Description: "Preview which images would be pruned",
+			Command:     fmt.Sprintf("%s %s --dry-run", c.AppName(), c.Name()),
+		},
+		{
+			Description: "Prune leftover images for a project",
+			Command:     fmt.Sprintf("%s %s -p myproject", c.AppName(), c.Name()),
+		},
 	}
 }
 
@@ -51,10 +59,6 @@ func (c *ImagePruneCommand) Arguments() []command.Argument {
 
 func (c *ImagePruneCommand) AutocompleteArgs() complete.Predictor {
 	return complete.PredictNothing
-}
-
-func (c *ImagePruneCommand) ParsedArguments(args []string) (map[string]command.Argument, error) {
-	return command.ParseArguments(args, c.Arguments())
 }
 
 func (c *ImagePruneCommand) FlagSet() *flag.FlagSet {
@@ -83,19 +87,16 @@ func (c *ImagePruneCommand) AutocompleteFlags() complete.Flags {
 }
 
 func (c *ImagePruneCommand) Run(args []string) int {
-	flags := c.FlagSet()
-	flags.Usage = func() { c.Ui.Output(c.Help()) }
-	if err := flags.Parse(args); err != nil {
-		c.Ui.Error(err.Error())
-		c.Ui.Error(command.CommandErrorText(c))
-		return 1
-	}
+	return command.Execute(c, args, func(arguments map[string]command.Argument) error {
+		return c.run(arguments)
+	})
+}
 
+func (c *ImagePruneCommand) run(_ map[string]command.Argument) error {
 	if len(c.files) == 0 {
 		detectedFile, detectErr := internal.ComposeFile()
 		if detectErr != nil {
-			c.Ui.Error(detectErr.Error())
-			return 1
+			return detectErr
 		}
 		c.files = []string{detectedFile}
 	}
@@ -111,21 +112,18 @@ func (c *ImagePruneCommand) Run(args []string) int {
 	ctx := context.Background()
 	project, err := internal.ComposeProject(ctx, c.projectName, c.files, c.profiles, c.envFiles)
 	if err != nil {
-		c.Ui.Error(err.Error())
-		return 1
+		return err
 	}
 
 	client, err := internal.NewDockerClient()
 	if err != nil {
-		c.Ui.Error(err.Error())
-		return 1
+		return err
 	}
 	defer client.Close()
 
 	logger, ok := c.Ui.(*command.ZerologUi)
 	if !ok {
-		c.Ui.Error("UI is not a ZerologUi")
-		return 1
+		return errors.New("UI is not a ZerologUi")
 	}
 
 	pruned, err := internal.PruneImages(ctx, internal.PruneImagesInput{
@@ -136,13 +134,12 @@ func (c *ImagePruneCommand) Run(args []string) int {
 		ProjectName: c.projectName,
 	})
 	if err != nil {
-		c.Ui.Error(err.Error())
-		return 1
+		return err
 	}
 
 	if len(pruned) == 0 {
 		logger.Info("No leftover images found")
-		return 0
+		return nil
 	}
 
 	if c.dryRun {
@@ -151,5 +148,5 @@ func (c *ImagePruneCommand) Run(args []string) int {
 		logger.Info(fmt.Sprintf("Pruned %d image(s)", len(pruned)))
 	}
 
-	return 0
+	return nil
 }
